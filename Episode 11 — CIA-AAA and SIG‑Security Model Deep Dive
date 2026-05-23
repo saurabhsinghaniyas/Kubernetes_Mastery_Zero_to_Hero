@@ -328,7 +328,7 @@ To avoid confusion:
 
 Those come after the security foundation is clear.
 
-8️⃣ What Comes Next (Episode Teaser)
+8️⃣ What Comes Next 
 Episode 12:
 ✅ Admission Controllers
 ✅ Validating vs Mutating Webhooks
@@ -338,7 +338,7 @@ This is where Kubernetes becomes bank‑grade secure.
 
 
 ✅ Key Takeaways
-
+CIA -AAA Mapping with k8s
 SIG‑Security defines Kubernetes security behavior
 Kubernetes security is layered, not a single feature
 Infrastructure weakness breaks everything
