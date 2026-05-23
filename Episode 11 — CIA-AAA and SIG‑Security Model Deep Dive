@@ -123,6 +123,14 @@ CIA-AAA -> How it Map with K8s Security ?
 │ SAST    SBOM    OPA       RBAC       eBPF      Audit    GitOps                                   │
 └────────────────────────────────────────────────────────────────────────────────────────────────────┘
 
+AAA secures ACCESS.
+CIA secures OUTCOMES.
+
+Authentication protects Confidentiality.
+Authorization protects Integrity.
+Auditing protects Availability & Recovery.
+#############################################################################################################################################
+
 Kubernetes security is governed by a dedicated working group called SIG‑Security
 (Special Interest Group – Security).
 
