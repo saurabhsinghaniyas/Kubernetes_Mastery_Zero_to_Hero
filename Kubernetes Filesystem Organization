@@ -1,0 +1,1246 @@
+########################################Kubernetes Filesystem Organization ################################################################
+
+Complete Technical Guide – Architecture, Directories, Configuration & Storage
+
+1. Introduction
+
+Kubernetes is a container orchestration platform responsible for managing containerized applications across a cluster of machines.
+
+To understand Kubernetes administration and troubleshooting, it is important to understand how Kubernetes organizes its filesystem.
+
+Kubernetes filesystem organization can be divided into several important areas:
+
+Kubernetes control plane files.
+Node-level Kubernetes files.
+Kubelet configuration and runtime directories.
+Container runtime directories.
+Pod filesystem structure.
+Persistent and ephemeral storage.
+Kubernetes configuration files.
+Certificates and authentication files.
+Logs and monitoring files.
+Application-level mounted volumes.
+
+Important: Kubernetes does not have one universal filesystem layout. The actual directory structure depends on the installation method, operating system, container runtime, distribution, and configuration.
+
+2. High-Level Kubernetes Filesystem Architecture
+
+A Kubernetes cluster consists of:
+
+Control Plane Node
+Worker Nodes
+Container Runtime
+Kubelet
+Kube-proxy (where deployed)
+Pods
+Volumes
+Kubernetes API Server
+
+Each component has its own filesystem responsibilities.
+
+text
+                    KUBERNETES CLUSTER
+                           |
+             +-------------+-------------+
+             |                           |
+       CONTROL PLANE                 WORKER NODE
+             |                           |
+      +------+-------+             +-----+------+
+      |      |       |             |     |      |
+    API   ETCD  Scheduler       Kubelet CRI  Kube-proxy
+   Server                    Container Runtime
+                                      |
+                                  +---+---+
+                                  |       |
+                                Pod-1   Pod-2
+                                  |       |
+                               Container Container
+                                  |       |
+                                Volumes  Volumes
+
+3. Important Kubernetes Filesystem Directories
+
+These are common paths used by Kubernetes installations.
+
+Directory	Purpose
+/etc/kubernetes/	Kubernetes configuration files
+/etc/kubernetes/manifests/	Static Pod manifests
+/etc/kubernetes/pki/	Kubernetes certificates and private keys
+/var/lib/kubelet/	Kubelet state, Pod data and volume mounts
+/var/lib/etcd/	etcd database data
+/var/log/containers/	Container log symlinks on common Linux installations
+/var/log/pods/	Pod-level container logs
+/run/containerd/	Containerd runtime state and sockets
+/var/lib/containerd/	Containerd persistent runtime data
+/var/lib/kubelet/pods/	Pod-specific directories and mounted volumes
+/opt/cni/bin/	CNI plugin executables (common configuration)
+/etc/cni/net.d/	CNI network configuration (common configuration)
+
+Note: These are common Linux paths, not guaranteed paths for every Kubernetes distribution.
+
+4. /etc/kubernetes/ – Main Kubernetes Configuration Directory
+
+This directory commonly contains Kubernetes configuration files.
+
+Example:
+
+text
+/etc/kubernetes/
+|
++-- admin.conf
+|
++-- controller-manager.conf
+|
++-- scheduler.conf
+|
++-- kubelet.conf
+|
++-- manifests/
+|
++-- pki/
+|
++-- super-admin.conf
+
+Explanation
+File/Directory	Description
+admin.conf	Administrative kubeconfig
+controller-manager.conf	Kubeconfig for controller manager
+scheduler.conf	Kubeconfig for scheduler
+kubelet.conf	Kubelet client configuration
+manifests/	Static Pod definitions
+pki/	Certificates and keys
+super-admin.conf	Privileged kubeconfig, present in certain kubeadm configurations
+What is kubeconfig?
+
+A kubeconfig file contains information needed by kubectl or another Kubernetes client to communicate with the API server.
+
+It generally contains:
+
+Cluster information.
+API server endpoint.
+Authentication credentials.
+User information.
+Context information.
+Namespace preferences.
+
+Example:
+
+bash
+kubectl config view
+
+
+Check the active context:
+
+bash
+kubectl config current-context
+
+
+Check kubeconfig location:
+
+bash
+echo $KUBECONFIG
+
+
+Default user kubeconfig:
+
+text
+~/.kube/config
+
+5. /etc/kubernetes/manifests/ – Static Pod Manifests
+
+This directory is extremely important on kubeadm-based control plane nodes.
+
+Example:
+
+text
+/etc/kubernetes/manifests/
+|
++-- etcd.yaml
+|
++-- kube-apiserver.yaml
+|
++-- kube-controller-manager.yaml
+|
++-- kube-scheduler.yaml
+
+
+These YAML files define static Pods.
+
+What is a Static Pod?
+
+A static Pod is managed directly by the kubelet on a specific node rather than being created through the normal API-server-controlled Pod workflow.
+
+The kubelet monitors the configured static Pod manifest directory.
+
+When a manifest is added, modified, or removed, kubelet reconciles the corresponding static Pod.
+
+Example: API Server Manifest
+yaml
+apiVersion: v1
+kind: Pod
+
+metadata:
+  name: kube-apiserver
+  namespace: kube-system
+
+spec:
+  containers:
+    - name: kube-apiserver
+      image: registry.k8s.io/kube-apiserver:v1.31.0
+
+      command:
+        - kube-apiserver
+
+      volumeMounts:
+        - name: certificates
+          mountPath: /etc/kubernetes/pki
+          readOnly: true
+
+  volumes:
+    - name: certificates
+      hostPath:
+        path: /etc/kubernetes/pki
+        type: DirectoryOrCreate
+
+
+This is an illustrative manifest fragment, not a complete production API server configuration.
+
+Why is this directory important?
+
+If a control plane static Pod is not running, inspect:
+
+bash
+ls -l /etc/kubernetes/manifests/
+
+
+Check kubelet:
+
+bash
+systemctl status kubelet
+
+
+Inspect kubelet logs:
+
+bash
+journalctl -u kubelet -f
+
+
+Real-world example:
+
+If the API server is unavailable on a kubeadm control plane, inspecting its static Pod manifest and kubelet logs is a useful troubleshooting starting point.
+
+6. /etc/kubernetes/pki/ – Kubernetes Certificates and Keys
+
+Kubernetes uses TLS certificates to secure communication between components.
+
+Common directory structure:
+
+text
+/etc/kubernetes/pki/
+|
++-- ca.crt
++-- ca.key
+|
++-- apiserver.crt
++-- apiserver.key
+|
++-- apiserver-kubelet-client.crt
++-- apiserver-kubelet-client.key
+|
++-- front-proxy-ca.crt
++-- front-proxy-ca.key
+|
++-- front-proxy-client.crt
++-- front-proxy-client.key
+|
++-- sa.key
++-- sa.pub
+|
++-- etcd/
+    |
+    +-- ca.crt
+    +-- ca.key
+    |
+    +-- server.crt
+    +-- server.key
+    |
+    +-- peer.crt
+    +-- peer.key
+    |
+    +-- healthcheck-client.crt
+    +-- healthcheck-client.key
+
+Important Certificate Files
+Certificate	Purpose
+ca.crt	Kubernetes cluster certificate authority
+apiserver.crt	API server TLS certificate
+apiserver-kubelet-client.crt	API server authentication to kubelet
+front-proxy-ca.crt	Front-proxy certificate authority
+front-proxy-client.crt	Front-proxy client certificate
+etcd/server.crt	etcd server certificate
+etcd/peer.crt	etcd peer communication certificate
+sa.key	Service account token signing key in applicable configurations
+sa.pub	Corresponding public verification key
+Certificate Inspection
+
+Check certificate expiration:
+
+bash
+kubeadm certs check-expiration
+
+
+Inspect a certificate:
+
+bash
+openssl x509 -in /etc/kubernetes/pki/apiserver.crt -text -noout
+
+
+Important Security Consideration:
+
+Private keys such as .key files must be protected. Do not upload Kubernetes private keys or administrative kubeconfig files to public GitHub repositories.
+
+7. /var/lib/kubelet/ – Kubelet Working Directory
+
+The kubelet is the primary node agent responsible for managing Pods assigned to a node.
+
+Its data directory commonly looks like this:
+
+text
+/var/lib/kubelet/
+|
++-- config.yaml
+|
++-- kubeadm-flags.env
+|
++-- pods/
+|
++-- plugins/
+|
++-- plugins_registry/
+|
++-- checkpoints/
+|
++-- device-plugins/
+|
++-- pki/
+|
++-- volumeplugins/
+
+
+The exact contents depend on the kubelet version and enabled features.
+
+Important Directories
+Directory	Purpose
+pods/	Pod-specific directories
+plugins/	Volume and device plugin socket directories
+plugins_registry/	Plugin registration information
+checkpoints/	Kubelet checkpoint data
+device-plugins/	Device plugin-related state
+pki/	Kubelet-related certificates and keys
+config.yaml	Kubelet configuration in common kubeadm setups
+Inspect Kubelet
+bash
+systemctl status kubelet
+
+bash
+ps -ef | grep kubelet
+
+bash
+journalctl -u kubelet -f
+
+8. /var/lib/kubelet/pods/ – Pod-Level Filesystem
+
+This directory contains node-local filesystem data associated with Pods.
+
+Example:
+
+text
+/var/lib/kubelet/pods/
+|
++-- <POD-UID-1>/
+|   |
+|   +-- containers/
+|   |
+|   +-- volumes/
+|   |   |
+|   |   +-- kubernetes.io~projected/
+|   |   |
+|   |   +-- kubernetes.io~secret/
+|   |   |
+|   |   +-- kubernetes.io~configmap/
+|   |   |
+|   |   +-- kubernetes.io~empty-dir/
+|   |
+|   +-- plugins/
+|
++-- <POD-UID-2>/
+    |
+    +-- containers/
+    +-- volumes/
+
+
+Each Pod receives a unique UID.
+
+The kubelet uses this UID to organize Pod-related data.
+
+Important Concept: Pod UID
+
+A Pod name can be reused, but each newly created Pod instance gets its own UID.
+
+Check Pod UID:
+
+bash
+kubectl get pods -o wide
+
+bash
+kubectl get pod <POD_NAME> -o jsonpath='{.metadata.uid}'
+
+
+Inspect Pod directory:
+
+bash
+ls -l /var/lib/kubelet/pods/
+
+9. Kubernetes Volume Mount Organization
+
+Kubernetes supports multiple volume types.
+
+Examples:
+
+emptyDir
+hostPath
+ConfigMap
+Secret
+PersistentVolumeClaim
+CSI volumes
+Projected volumes
+
+Example Pod:
+
+yaml
+apiVersion: v1
+kind: Pod
+
+metadata:
+  name: volume-demo
+
+spec:
+  containers:
+    - name: app
+      image: nginx
+
+      volumeMounts:
+        - name: app-storage
+          mountPath: /usr/share/nginx/html
+
+  volumes:
+    - name: app-storage
+      emptyDir: {}
+
+What happens internally?
+text
+KUBERNETES POD
+      |
+      |
+      v
+KUBELET
+      |
+      |
+      v
+/var/lib/kubelet/pods/<POD-UID>/
+      |
+      |
+      v
+volumes/
+      |
+      |
+      v
+empty-dir/
+      |
+      |
+      v
+CONTAINER MOUNT
+      |
+      |
+      v
+/usr/share/nginx/html
+
+
+The directory inside the container is connected to the corresponding volume using a mount.
+
+Important Difference
+Storage Type	Lifetime
+Container writable layer	Container lifetime
+emptyDir	Pod lifetime
+hostPath	Host filesystem lifetime
+PersistentVolume	Depends on the underlying storage and reclaim policy
+10. /var/lib/etcd/ – Kubernetes Database Storage
+
+etcd is a distributed key-value store used by Kubernetes to store cluster state.
+
+In a common kubeadm stacked-etcd setup:
+
+text
+/var/lib/etcd/
+|
++-- member/
+    |
+    +-- snap/
+    |
+    +-- wal/
+
+What does etcd store?
+
+Examples include:
+
+Pod objects.
+Deployment objects.
+Services.
+ConfigMaps.
+Secrets.
+Nodes.
+Namespaces.
+Roles and RoleBindings.
+Cluster configuration.
+etcd Architecture
+text
+          KUBERNETES API SERVER
+                   |
+                   |
+                   v
+                 ETCD
+                   |
+          +--------+--------+
+          |                 |
+          v                 v
+        SNAP              WAL
+      Snapshots       Write-Ahead Log
+
+Important Commands
+
+Check etcd Pod:
+
+bash
+kubectl get pods -n kube-system
+
+
+Check etcd data directory:
+
+bash
+ls -lh /var/lib/etcd/
+
+
+Important: Never manually delete etcd data. Always follow a tested backup and recovery procedure.
+
+11. Container Runtime Filesystem
+
+Kubernetes does not directly run containers.
+
+It communicates with a Container Runtime through the Container Runtime Interface (CRI).
+
+Popular runtimes include:
+
+containerd
+CRI-O
+
+For containerd, common paths include:
+
+text
+/run/containerd/
+|
++-- containerd.sock
+|
++-- containerd/
+
+
+And:
+
+text
+/var/lib/containerd/
+|
++-- io.containerd.content.v1.content/
+|
++-- io.containerd.metadata.v1.bolt/
+|
++-- io.containerd.snapshotter.v1.overlayfs/
+|
++-- io.containerd.runtime.v2.task/
+
+
+Actual directory names and organization depend on the containerd version and configuration.
+
+Runtime Responsibilities
+Pulling container images.
+Managing image layers.
+Creating containers.
+Starting and stopping containers.
+Managing container snapshots.
+Providing container runtime interfaces.
+Useful Commands
+
+Check runtime:
+
+bash
+crictl info
+
+
+List containers:
+
+bash
+crictl ps -a
+
+
+List images:
+
+bash
+crictl images
+
+
+Check containerd:
+
+bash
+systemctl status containerd
+
+12. Container Filesystem Architecture
+
+A container does not normally see the complete host filesystem.
+
+It sees its own filesystem namespace, built using image layers and a writable container layer.
+
+Example:
+
+text
+HOST FILESYSTEM
+      |
+      v
+CONTAINER RUNTIME
+      |
+      v
+CONTAINER IMAGE
+      |
+      +-------------------+
+      |                   |
+      v                   v
+  IMAGE LAYERS       WRITABLE LAYER
+  (Read-only)        (Container-specific)
+      |                   |
+      +---------+---------+
+                |
+                v
+          CONTAINER ROOT
+             FILESYSTEM
+
+Example
+
+Inside an NGINX container:
+
+text
+/
+|
++-- bin/
++-- etc/
++-- usr/
+|   |
+|   +-- share/
+|       |
+|       +-- nginx/
+|
++-- var/
+|   |
+|   +-- cache/
+|
++-- tmp/
+
+
+Inspect the filesystem:
+
+bash
+kubectl exec -it <POD_NAME> -- sh
+
+
+Inside the container:
+
+bash
+pwd
+
+bash
+ls -la /
+
+bash
+df -h
+
+
+Important: Container filesystem changes are generally lost when the container is replaced, unless the data is stored in an appropriate persistent volume.
+
+13. /var/log/containers/ – Container Logs
+
+On many Linux Kubernetes nodes, container log files are exposed through:
+
+text
+/var/log/containers/
+
+
+Example:
+
+text
+/var/log/containers/
+|
++-- nginx_default_nginx-<CONTAINER-ID>.log
+|
++-- api_default_api-<CONTAINER-ID>.log
+|
++-- database_default_db-<CONTAINER-ID>.log
+
+
+These files are commonly symbolic links to files under:
+
+text
+/var/log/pods/
+
+Pod Log Organization
+text
+/var/log/pods/
+|
++-- default_nginx_<POD-UID>/
+|   |
+|   +-- nginx/
+|       |
+|       +-- 0.log
+|
++-- default_api_<POD-UID>/
+    |
+    +-- api/
+        |
+        +-- 0.log
+
+Log Inspection
+
+View Pod logs:
+
+bash
+kubectl logs <POD_NAME>
+
+
+View logs from a specific container:
+
+bash
+kubectl logs <POD_NAME> -c <CONTAINER_NAME>
+
+
+Follow logs:
+
+bash
+kubectl logs -f <POD_NAME>
+
+
+Inspect node logs:
+
+bash
+ls -lh /var/log/containers/
+
+
+Note: Log rotation and retention depend on kubelet and runtime configuration. Logs are not automatically permanent storage.
+
+14. CNI – Container Network Interface Filesystem
+
+CNI plugins provide networking functionality for Kubernetes Pods.
+
+Common locations:
+
+text
+/etc/cni/
+|
++-- net.d/
+
+text
+/opt/cni/
+|
++-- bin/
+
+Explanation
+Directory	Purpose
+/etc/cni/net.d/	Network configuration files
+/opt/cni/bin/	CNI plugin executables
+
+Example:
+
+text
+/etc/cni/net.d/
+|
++-- 10-containerd-net.conflist
+
+
+Example plugin binaries:
+
+text
+/opt/cni/bin/
+|
++-- bridge
++-- host-local
++-- loopback
++-- portmap
+
+
+These are examples, not a guaranteed list.
+
+Popular Kubernetes networking solutions:
+
+Calico
+Cilium
+Flannel
+Weave Net (legacy deployments)
+Troubleshooting
+
+Check network Pods:
+
+bash
+kubectl get pods -n kube-system
+
+
+Check CNI configuration:
+
+bash
+ls -l /etc/cni/net.d/
+
+15. /etc/kubernetes/kubelet.conf – Kubelet Authentication
+
+The kubelet uses its configuration to communicate securely with the API server.
+
+Example:
+
+text
+/etc/kubernetes/
+|
++-- kubelet.conf
+|
++-- bootstrap-kubelet.conf
+
+Explanation
+File	Purpose
+kubelet.conf	Kubelet client configuration
+bootstrap-kubelet.conf	Bootstrap configuration, where applicable
+
+The kubelet may also use separate certificate and configuration locations depending on its setup.
+
+Check kubelet arguments:
+
+bash
+ps -ef | grep kubelet
+
+
+Check kubelet configuration:
+
+bash
+cat /var/lib/kubelet/config.yaml
+
+16. Kubernetes Application Filesystem
+
+Now let's understand how an application sees its filesystem inside a Pod.
+
+Example application structure:
+
+text
+/app/
+|
++-- bin/
+|
++-- config/
+|   |
+|   +-- application.yaml
+|
++-- logs/
+|
++-- data/
+|
++-- tmp/
+|
++-- scripts/
+
+
+Kubernetes can mount external configuration and storage into these locations.
+
+Example:
+
+yaml
+apiVersion: v1
+kind: Pod
+
+metadata:
+  name: application-demo
+
+spec:
+  containers:
+    - name: application
+      image: nginx
+
+      volumeMounts:
+        - name: config-volume
+          mountPath: /app/config
+
+        - name: data-volume
+          mountPath: /app/data
+
+  volumes:
+    - name: config-volume
+      configMap:
+        name: app-config
+
+    - name: data-volume
+      emptyDir: {}
+
+Resulting Filesystem
+text
+CONTAINER
+   |
+   +-- /app/
+       |
+       +-- config/
+       |    |
+       |    +-- application.yaml
+       |
+       +-- data/
+       |
+       +-- logs/
+       |
+       +-- tmp/
+
+
+Here:
+
+/app/config receives configuration from a ConfigMap.
+/app/data receives temporary Pod-scoped storage.
+/app/logs is part of the container filesystem unless separately mounted.
+17. Kubernetes Persistent Storage Organization
+
+Kubernetes provides persistent storage through PersistentVolumes (PV) and PersistentVolumeClaims (PVC).
+
+Architecture:
+
+text
+APPLICATION POD
+      |
+      v
+VOLUME MOUNT
+      |
+      v
+PERSISTENT VOLUME CLAIM
+      |
+      v
+PERSISTENT VOLUME
+      |
+      v
+STORAGE BACKEND
+      |
+      +----------------------+
+      |          |           |
+      v          v           v
+     NFS       SAN         CLOUD
+                           STORAGE
+
+Example PVC
+yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+
+metadata:
+  name: app-pvc
+
+spec:
+  accessModes:
+    - ReadWriteOnce
+
+  resources:
+    requests:
+      storage: 5Gi
+
+Mount PVC into a Pod
+yaml
+apiVersion: v1
+kind: Pod
+
+metadata:
+  name: storage-demo
+
+spec:
+  containers:
+    - name: app
+      image: nginx
+
+      volumeMounts:
+        - name: persistent-storage
+          mountPath: /data
+
+  volumes:
+    - name: persistent-storage
+      persistentVolumeClaim:
+        claimName: app-pvc
+
+
+Important: The actual data location is determined by the storage backend and CSI driver. It is not necessarily stored under /var/lib/kubelet/.
+
+18. Complete Kubernetes Filesystem Overview
+
+The following structure combines common paths found across a kubeadm-based Linux control plane and worker node.
+
+text
+/
+|
++-- etc/
+|   |
+|   +-- kubernetes/
+|       |
+|       +-- admin.conf
+|       +-- controller-manager.conf
+|       +-- scheduler.conf
+|       +-- kubelet.conf
+|       |
+|       +-- manifests/
+|       |   |
+|       |   +-- etcd.yaml
+|       |   +-- kube-apiserver.yaml
+|       |   +-- kube-controller-manager.yaml
+|       |   +-- kube-scheduler.yaml
+|       |
+|       +-- pki/
+|           |
+|           +-- ca.crt
+|           +-- ca.key
+|           +-- apiserver.crt
+|           +-- apiserver.key
+|           +-- etcd/
+|
++-- var/
+|   |
+|   +-- lib/
+|   |   |
+|   |   +-- kubelet/
+|   |   |   |
+|   |   |   +-- config.yaml
+|   |   |   +-- pods/
+|   |   |   +-- plugins/
+|   |   |   +-- checkpoints/
+|   |   |
+|   |   +-- etcd/
+|   |   |   |
+|   |   |   +-- member/
+|   |   |
+|   |   +-- containerd/
+|   |
+|   +-- log/
+|       |
+|       +-- containers/
+|       |
+|       +-- pods/
+|
++-- run/
+|   |
+|   +-- containerd/
+|       |
+|       +-- containerd.sock
+|
++-- etc/cni/
+|   |
+|   +-- net.d/
+|
++-- opt/cni/
+    |
+    +-- bin/
+
+
+Note: This is a conceptual combined layout. Not every file or directory exists on every node. For example, etcd and control plane manifests are generally present only on control plane nodes in a kubeadm stacked-etcd cluster.
+
+19. Control Plane vs Worker Node Filesystem
+Component/Directory	Control Plane	Worker Node
+/etc/kubernetes/	Yes	Usually yes
+/etc/kubernetes/manifests/	Control plane static Pods	May contain other static Pods
+/etc/kubernetes/pki/	Control plane certificates	Depends on configuration
+/var/lib/kubelet/	Yes	Yes
+/var/lib/etcd/	Yes, for stacked etcd	Normally no
+/var/lib/containerd/	If using containerd	If using containerd
+/var/log/pods/	Yes	Yes
+/etc/cni/net.d/	Depends on networking setup	Depends on networking setup
+Main Difference
+
+Control plane nodes host Kubernetes management components.
+
+Worker nodes primarily host application workloads.
+
+20. Practical Kubernetes Filesystem Troubleshooting Commands
+A. Check Kubernetes Configuration
+bash
+ls -l /etc/kubernetes/
+
+B. Check Static Pod Manifests
+bash
+ls -l /etc/kubernetes/manifests/
+
+C. Check Kubernetes Certificates
+bash
+ls -l /etc/kubernetes/pki/
+
+D. Check Kubelet Directory
+bash
+du -sh /var/lib/kubelet/
+
+E. Check Pod Directories
+bash
+ls -l /var/lib/kubelet/pods/
+
+F. Check etcd Storage
+bash
+du -sh /var/lib/etcd/
+
+G. Check Container Runtime Storage
+bash
+du -sh /var/lib/containerd/
+
+H. Check Kubernetes Logs
+bash
+ls -lh /var/log/containers/
+
+I. Check Filesystem Disk Usage
+bash
+df -h
+
+J. Check Directory Disk Usage
+bash
+du -sh /var/log/
+
+K. Check Mounted Filesystems
+bash
+findmnt
+
+L. Check Container Runtime
+bash
+crictl info
+
+21. Real-World Troubleshooting Scenarios
+Problem	Directory/Location to Inspect
+API server not running	/etc/kubernetes/manifests/
+Kubelet not working	/var/lib/kubelet/, kubelet service logs
+etcd storage issue	/var/lib/etcd/
+Container image storage issue	/var/lib/containerd/
+Pod volume mount failure	/var/lib/kubelet/pods/
+Container logs missing	/var/log/containers/, /var/log/pods/
+CNI network issue	/etc/cni/net.d/, /opt/cni/bin/
+Certificate problem	/etc/kubernetes/pki/
+Application configuration issue	Container mount paths and ConfigMaps
+Persistent storage issue	PVC, PV, CSI driver and backend storage
+22. Important Kubernetes Filesystem Concepts
+1. Host Filesystem
+
+The filesystem available directly on the Kubernetes node.
+
+Example:
+
+text
+/etc/kubernetes/
+/var/lib/kubelet/
+/var/log/
+
+2. Container Filesystem
+
+The isolated filesystem visible inside a container.
+
+Example:
+
+text
+/etc/
+/usr/
+/var/
+/app/
+
+3. Volume Filesystem
+
+Storage mounted into a container.
+
+Example:
+
+text
+/app/data
+/app/config
+
+4. Persistent Filesystem
+
+Storage that survives container replacement and can survive Pod replacement depending on the storage configuration.
+
+Example:
+
+text
+PersistentVolume
+PersistentVolumeClaim
+
+5. Ephemeral Filesystem
+
+Storage intended for temporary data.
+
+Example:
+
+text
+emptyDir
+Container writable layer
+
+23. Final Architecture Summary
+text
+                    KUBERNETES CLUSTER
+                            |
+          +-----------------+-----------------+
+          |                                   |
+     CONTROL PLANE                       WORKER NODE
+          |                                   |
+          v                                   v
+    /etc/kubernetes/                    /etc/kubernetes/
+          |                                   |
+    manifests/                           kubelet.conf
+    pki/                                      |
+          |                                   |
+          v                                   v
+    API SERVER                            KUBELET
+    SCHEDULER                                 |
+    CONTROLLER MANAGER                        v
+    ETCD                                 /var/lib/kubelet/
+                                              |
+                                              v
+                                         POD DIRECTORIES
+                                              |
+                                              v
+                                         CONTAINER RUNTIME
+                                              |
+                                              v
+                                         CONTAINERS
+                                              |
+                          +-------------------+----------------+
+                          |                   |                |
+                          v                   v                v
+                       LOGS                VOLUMES          NETWORK
+                          |                   |                |
+                     /var/log/         PV / PVC / CSI       CNI
+
+24. Key Takeaways
+/etc/kubernetes/ contains important Kubernetes configuration files.
+/etc/kubernetes/manifests/ contains static Pod manifests in common kubeadm control plane setups.
+/etc/kubernetes/pki/ stores certificates and private keys.
+/var/lib/kubelet/ stores kubelet-managed node and Pod data.
+/var/lib/etcd/ stores the etcd database when using a local stacked-etcd deployment.
+/var/lib/containerd/ stores containerd-managed persistent runtime data.
+/var/log/containers/ and /var/log/pods/ are important locations for container logs.
+/etc/cni/net.d/ contains CNI configuration in common installations.
+Container filesystems are different from host filesystems.
+PersistentVolumes and PersistentVolumeClaims provide storage beyond the lifecycle of individual containers.
+25. Conclusion
+
+Understanding Kubernetes filesystem organization is essential for Kubernetes administrators, DevOps engineers, SREs, and platform engineers.
+
+It helps in:
+
+Troubleshooting cluster failures.
+Understanding kubelet behavior.
+Managing certificates.
+Investigating container runtime issues.
+Debugging Pod volume mounts.
+Understanding application storage.
+Managing Kubernetes logs.
+Troubleshooting networking.
+Performing cluster maintenance and recovery.
+
+Remember: Kubernetes filesystem knowledge connects the logical Kubernetes architecture with the actual Linux node-level implementation.
